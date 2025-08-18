@@ -7,12 +7,41 @@
 import GameKit
 import SwiftUICore
 
-struct Point {
-    let x: Int
-    let y: Int
+struct Vec {
+    let length: CGFloat
+    let angle:  CGFloat
+}
+
+extension CGPoint {
+    static func + (lhs: CGPoint, rhs: Vec) -> CGPoint {
+        CGPoint(
+            x: lhs.x + cos(rhs.angle) * rhs.length,
+            // y increases downwards, so make this minus
+            // so angles are interpreted in the usual cartesian sense
+            y: lhs.y - sin(rhs.angle) * rhs.length
+        )
+    }
+    static func += (lhs: inout CGPoint, rhs: Vec) {
+        lhs = lhs + rhs
+    }
+}
+
+//struct Helpers {
+//    static func endPoint(from start: CGPoint, angle: CGFloat, length: CGFloat) -> CGPoint {
+//        let dx = cos(angle) * length
+//        let dy = sin(angle) * length
+//        return CGPoint(x: start.x + dx, y: start.y + dy)
+//    }
+//}
+
+extension CGPoint {
+    static func + (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
+        return CGPoint(x: lhs.x + rhs.x,
+                       y: lhs.y + rhs.y)
+    }
     
-    static func + (lhs: Point, rhs: Point) -> Point {
-        return Point(x: lhs.x + rhs.x, y: lhs.y + rhs.y)
+    static func += (lhs: inout CGPoint, rhs: CGPoint) {
+        lhs = lhs + rhs
     }
 }
 
@@ -20,10 +49,34 @@ enum MathError: Error {
     case RangeError
 }
 
+
+struct BoundedBoxSolution {
+    let problem: BoundedBoxProblem
+    let angle: CGFloat
+    let distance: CGFloat
+    let diangles: (CGFloat, CGFloat, CGFloat, CGFloat)
+    
+    public func draw(_ ctx: GraphicsContext, color: Color = .blue) {
+        var solutionLine = Path()
+        let target = problem.pos + Vec(length: distance, angle: angle)
+        solutionLine.move(to: problem.pos)
+        solutionLine.addLine(to: target)
+        ctx.stroke(solutionLine, with: .color(color), lineWidth: 1)
+    }
+}
+
 struct BoundedBoxProblem {
+    var box: CGRect
+    var pos: CGPoint
+    
+    init (from pos: CGPoint, to box: CGRect) {
+        self.box = box
+        self.pos = pos
+    }
+    
     // TODO how to separate the rendering of this problem from its implementation?
     // probably return a struct with all relevant fields and then implement a renderer! can we make that generic?
-    public static func getDistance(from pos: CGPoint, to box: CGRect, at angle: CGFloat, ctx: Optional<GraphicsContext>) -> CGFloat {
+    public func computeDistance(at angle: CGFloat) -> BoundedBoxSolution {
         // given we are at cgPos, and shooting a ray at angle theta,
         // what is the distance to the bounding box?
         let dX_MAX = box.maxX - pos.x
@@ -31,14 +84,6 @@ struct BoundedBoxProblem {
         let dY_MAX = box.maxY - pos.y
         let dY_MIN = pos.y - box.minY
         
-        
-        ctx?.stroke(Path(box), with: .color(.green), lineWidth: 1)
-        ctx?.fill(Path(
-            ellipseIn:
-                CGRect(
-                    origin: pos,
-                    size: CGSize(width:5, height: 5))),
-            with: .color(.red));
         
         /*
          minX,minY                    maxX, minY
@@ -67,26 +112,42 @@ struct BoundedBoxProblem {
          */
         
         // TODO may need to correct these
-        let u1 = atan2(dX_MAX, dY_MIN)
-        let u2 = atan2(dX_MIN, -dY_MIN)
-        let u3 = atan2(dX_MAX, -dY_MAX)
-        let u4 = atan2(dX_MIN, dY_MAX)
+        let u1 = atan(dY_MIN/dX_MAX)
+        let u2 = atan(dX_MIN/dY_MIN) + CGFloat.pi / 2
+        let u3 = atan(dY_MAX/dX_MIN) + CGFloat.pi
+        let u4 = atan(dX_MAX/dY_MAX) + 3 * CGFloat.pi / 2
         
         let cosAngle = cos(angle)
         let sinAngle = sin(angle)
         
-        switch angle {
+        
+        let diangles = (u1, u2, u3, u4)
+        
+        let dist = switch angle {
         case 0..<u1, u4..<2*CGFloat.pi:
-            return dX_MAX / cosAngle
+             dX_MAX / cosAngle
         case u1..<u2:
-            return dY_MIN / sinAngle
+             dY_MIN / sinAngle
         case u2..<u3:
-            return -dX_MIN / cosAngle
+             -dX_MIN / cosAngle
         case u3..<u4:
-            return -dY_MAX / sinAngle
+             -dY_MAX / sinAngle
         default:
             preconditionFailure("angle out of range")
         }
+        
+        return BoundedBoxSolution(problem: self, angle: angle, distance: dist, diangles: diangles)
+    }
+    
+    public func draw(_ ctx: GraphicsContext) {
+        let r = 5.0
+        ctx.stroke(Path(box), with: .color(.green), lineWidth: 1)
+        ctx.fill(Path(
+            ellipseIn:
+                CGRect(
+                    origin: CGPoint(x:pos.x - r/2, y: pos.y - r/2),
+                    size: CGSize(width:r, height: r))),
+            with: .color(.red));
     }
 }
 
@@ -114,14 +175,14 @@ struct Thrower {
     
     
     // TODO i have decided to use SI units for everything, thus g=9.8m/s^2
-    public func throwObject(from pos: Point) -> Point {
+    public func throwObject(from pos: CGPoint) -> CGPoint {
         // throws it in any direction
         let dist = GKRandomDistribution(lowestValue: 1, highestValue: 100)
         let theta: CGFloat = CGFloat(dist.nextUniform() * Float.pi * 2.0);
         
-        let cgPos = CGPoint(x: pos.x, y: pos.y)
-        
-        let distToEdge = Thrower.getDistance(from: cgPos, to: boundary, at: theta)
+        let solution = BoundedBoxProblem(from: pos, to: boundary)
+            .computeDistance(at: theta)
+        let distToEdge = solution.distance
         
         
         
@@ -132,7 +193,7 @@ struct Thrower {
         
         let r = CGFloat(rDist.nextUniform()) * distToEdge
         
-        let vec = Point(x: Int(r * cos(theta)), y: Int(r * sin(theta)))
+        let vec = CGPoint(x: Int(r * cos(theta)), y: Int(r * sin(theta)))
         
         let resultPoint = pos + vec;
         print("goblin threw for a distance of " + String(describing: r) + " at an angle of " + String(describing: theta))
@@ -142,20 +203,20 @@ struct Thrower {
 }
 
 struct Polygon {
-    let vertices : [Point]
-    init (vertices: [Point]) {
+    let vertices : [CGPoint]
+    init (vertices: [CGPoint]) {
         self.vertices = vertices
     }
     
     public static func random(count: Int) -> Polygon {
         // start all relative to 00, they can be offset later
-        var curPos = Point(x: 0, y: 0)
+        var curPos = CGPoint(x: 0, y: 0)
         // TODO these should be scaled to the environment (lower highestValue = lower strength)
         let strength :Float = 20.0
         let rectangle = CGRect(x: 0, y: 0, width: 100, height: 100)
         let goblin = Thrower(strength: strength, boundedBy: rectangle)
         
-        var vertices: [Point] = []
+        var vertices: [CGPoint] = []
         for _ in 1...count {
             curPos = goblin.throwObject(from: curPos)
             
