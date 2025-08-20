@@ -13,6 +13,8 @@ struct ContentView: View {
     @State private var angle = Float.pi / 4.0
     @State private var offset = CGPoint(x: 25, y: 25)
     
+    private let timer = Timer.publish(every: 1.0/60.0, on: .main, in: .common).autoconnect()
+    
     var body: some View {
         VStack {
             Text("Bounded Box Toy")
@@ -34,10 +36,11 @@ struct ContentView: View {
             let box = CGRect(x:50, y:50, width: width, height: height)
             let pos = CGPoint(x: min(box.minX + offset.x, box.maxX),
                               y: min(box.minY + offset.y, box.maxY))
-            let problem = BoundedBoxProblem(from:pos, to: box)
             
             let problemAngle = CGFloat(angle)
-            let solution = problem.computeDistance(at: problemAngle)
+            let problem = BoundedBoxInput(in: box, from: pos, at: problemAngle)
+            
+            let solution = BoundedBoxSolver.solve(for: problem)
             let dist = solution.distance
             
             // MyRendering()
@@ -54,22 +57,30 @@ struct ContentView: View {
                 
                 // use the problem to draw the arcs for the solution
                 // itself!
-                let s1 = problem.computeDistance(at: u1)
+                let s1 = BoundedBoxSolver.solve(for: problem.withAngle(u1))
                 s1.draw(ctx, color: Color.orange)
                 
-                let s2 = problem.computeDistance(at: u2)
+                let s2 = BoundedBoxSolver.solve(for: problem.withAngle(u2))
                 s2.draw(ctx, color: Color.orange)
                 
-                let s3 = problem.computeDistance(at: u3)
+                let s3 = BoundedBoxSolver.solve(for: problem.withAngle(u3))
                 s3.draw(ctx, color: Color.orange)
                 
-                let s4 = problem.computeDistance(at: u4)
+                let s4 = BoundedBoxSolver.solve(for: problem.withAngle(u4))
                 s4.draw(ctx, color: Color.orange)
                 
                 // draw the problem last so the
                 // box and point are always visible
                 problem.draw(ctx)
             }.frame(width: 300, height: 300)
+                .onReceive(timer) { _ in
+                    // TODO angle implements 'steppable' then we just
+                    // angle.step() it here; then we can make a fancy ease-in
+                    angle += (Float.pi / 360)
+                    if angle > Float.pi * 2 {
+                        angle = 0
+                    }
+                }
             
         }
         .padding()

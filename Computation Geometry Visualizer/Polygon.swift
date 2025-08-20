@@ -51,21 +51,52 @@ enum MathError: Error {
 
 
 struct BoundedBoxSolution {
-    let problem: BoundedBoxProblem
-    let angle: CGFloat
+    let problem: BoundedBoxInput
     let distance: CGFloat
     let diangles: (CGFloat, CGFloat, CGFloat, CGFloat)
     
     public func draw(_ ctx: GraphicsContext, color: Color = .blue) {
         var solutionLine = Path()
-        let target = problem.pos + Vec(length: distance, angle: angle)
+        let target = problem.pos + Vec(length: distance, angle: problem.angle)
         solutionLine.move(to: problem.pos)
         solutionLine.addLine(to: target)
         ctx.stroke(solutionLine, with: .color(color), lineWidth: 1)
     }
 }
 
-struct BoundedBoxProblem {
+// TODO in principle, should all problem inputs be variable?
+// is there ever a reason to make one immutable?
+// for bounded box it makes sense we only care about varying
+// angle
+struct BoundedBoxInput {
+    var box: CGRect
+    var pos: CGPoint
+    var angle: CGFloat
+    // TODO from ->in -> at makes more sense
+    init(in box: CGRect, from pos: CGPoint, at angle: CGFloat) {
+        self.box = box
+        self.pos = pos
+        self.angle = angle
+    }
+    
+    // TODO swiftier way to do this
+    func withAngle(_ newAngle: CGFloat) -> BoundedBoxInput {
+        return BoundedBoxInput(in: box, from: pos, at: newAngle)
+    }
+    
+    public func draw(_ ctx: GraphicsContext) {
+        let r = 5.0
+        ctx.stroke(Path(box), with: .color(.green), lineWidth: 1)
+        ctx.fill(Path(
+            ellipseIn:
+                CGRect(
+                    origin: CGPoint(x:pos.x - r/2, y: pos.y - r/2),
+                    size: CGSize(width:r, height: r))),
+            with: .color(.red));
+    }
+}
+
+struct BoundedBoxSolver {
     var box: CGRect
     var pos: CGPoint
     
@@ -76,7 +107,9 @@ struct BoundedBoxProblem {
     
     // TODO how to separate the rendering of this problem from its implementation?
     // probably return a struct with all relevant fields and then implement a renderer! can we make that generic?
-    public func computeDistance(at angle: CGFloat) -> BoundedBoxSolution {
+    public static func solve(for problem: BoundedBoxInput) -> BoundedBoxSolution {
+        
+        let (box, pos, angle) = (problem.box, problem.pos, problem.angle)
         // given we are at cgPos, and shooting a ray at angle theta,
         // what is the distance to the bounding box?
         let dX_MAX = box.maxX - pos.x
@@ -136,18 +169,10 @@ struct BoundedBoxProblem {
             preconditionFailure("angle out of range")
         }
         
-        return BoundedBoxSolution(problem: self, angle: angle, distance: dist, diangles: diangles)
-    }
-    
-    public func draw(_ ctx: GraphicsContext) {
-        let r = 5.0
-        ctx.stroke(Path(box), with: .color(.green), lineWidth: 1)
-        ctx.fill(Path(
-            ellipseIn:
-                CGRect(
-                    origin: CGPoint(x:pos.x - r/2, y: pos.y - r/2),
-                    size: CGSize(width:r, height: r))),
-            with: .color(.red));
+        return BoundedBoxSolution(
+            problem: problem,
+            distance: dist,
+            diangles: diangles)
     }
 }
 
@@ -180,8 +205,8 @@ struct Thrower {
         let dist = GKRandomDistribution(lowestValue: 1, highestValue: 100)
         let theta: CGFloat = CGFloat(dist.nextUniform() * Float.pi * 2.0);
         
-        let solution = BoundedBoxProblem(from: pos, to: boundary)
-            .computeDistance(at: theta)
+        let problem = BoundedBoxInput(in: boundary, from: pos, at: theta)
+        let solution = BoundedBoxSolver.solve(for: problem)
         let distToEdge = solution.distance
         
         
