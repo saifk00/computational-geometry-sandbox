@@ -13,6 +13,7 @@ struct Computation_Geometry_VisualizerApp: App {
         WindowGroup {
             ContentView()
             MetalDemo()
+            PolygonDemo()
         }
     }
 }

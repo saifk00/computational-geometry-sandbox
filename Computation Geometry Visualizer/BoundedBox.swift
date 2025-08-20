@@ -7,6 +7,11 @@
 import Foundation
 import SwiftUICore
 
+extension CGRect {
+    func draw(_ ctx: GraphicsContext) {
+        ctx.stroke(Path(self), with: .color(.green), lineWidth: 1)
+    }
+}
 struct BoundedBoxSolution {
     let problem: BoundedBoxInput
     let distance: CGFloat
@@ -37,13 +42,14 @@ struct BoundedBoxInput {
     }
     
     // TODO swiftier way to do this
+    // 1. just call it with, and param name angle
     func withAngle(_ newAngle: CGFloat) -> BoundedBoxInput {
         return BoundedBoxInput(in: box, from: pos, at: newAngle)
     }
     
     public func draw(_ ctx: GraphicsContext) {
         let r = 5.0
-        ctx.stroke(Path(box), with: .color(.green), lineWidth: 1)
+        box.draw(ctx)
         ctx.fill(Path(
             ellipseIn:
                 CGRect(

@@ -26,13 +26,6 @@ extension CGPoint {
     }
 }
 
-//struct Helpers {
-//    static func endPoint(from start: CGPoint, angle: CGFloat, length: CGFloat) -> CGPoint {
-//        let dx = cos(angle) * length
-//        let dy = sin(angle) * length
-//        return CGPoint(x: start.x + dx, y: start.y + dy)
-//    }
-//}
 
 extension CGPoint {
     static func + (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
@@ -125,5 +118,142 @@ struct Polygon {
         }
         
         return Polygon(vertices: vertices)
+    }
+    
+    public func draw(_ ctx: GraphicsContext, color: Color = .blue) {
+        var solutionLine = Path()
+        solutionLine.move(to: vertices[0])
+        for target in vertices[1...] {
+            solutionLine.addLine(to: target)
+        }
+        // close the loop
+        solutionLine.addLine(to: vertices[0])
+        
+        ctx.stroke(solutionLine, with: .color(color), lineWidth: 1)
+    }
+}
+
+
+// problem: given a bounding box and a vertex count,
+// generate a convex {@link Polygon} that is contained within
+// the box.
+struct RandomPolygonInput {
+    var boundingBox: CGRect
+    var vertexCount: Int
+    
+    public func draw(_ ctx: GraphicsContext) {
+        boundingBox.draw(ctx)
+    }
+}
+
+struct RandomPolygonSolution {
+    let problem: RandomPolygonInput
+    let boundedPolygon: Polygon
+    
+    public func draw(_ ctx: GraphicsContext, color: Color = .blue) {
+        boundedPolygon.draw(ctx, color: color)
+    }
+}
+
+struct RandomPolygonSolver {
+    static func distToLine(angle theta: CGFloat, uPrev: CGPoint, uPrev2: CGPoint) -> CGFloat {
+        let (x1, y1) = (uPrev2.x, uPrev2.y)
+        let (x2, y2) = (uPrev.x, uPrev.y)
+        
+        // y1 = mx1 + b
+        // y2 = mx2 + b
+        // ->
+        //  (y1 - y2) = m(x1-x2)
+        let m = (y1 - y2) / (x1 - x2)
+        let b = y1 - m * x1
+        
+        // y3 = mx3 + b
+        // y3 = Rsin(theta)
+        // x3 = Rcos(theta)
+        let sinTheta = sin(theta)
+        let cosTheta = cos(theta)
+        
+        // RsinTheta = mRcosTheta + b
+        // R(sinTheta - mcosTheta) = b
+        // R = b / (sinTheta - mcosTheta)
+        let R = (b / (sinTheta - m * cosTheta))
+        
+        return R
+    }
+    
+    static func sampleTheta(from: CGFloat) -> CGFloat {
+        // dont spin out more than 90 deg
+        let maxTheta = min(CGFloat.pi * 2, from + CGFloat.pi / 2)
+        return CGFloat.random(in: from..<maxTheta)
+    }
+    
+    static func sampleR(to max: CGFloat) -> CGFloat {
+        return CGFloat.random(in:0..<max)
+    }
+    
+    static func polarToCartesian(r: CGFloat, theta: CGFloat) -> CGPoint {
+        return CGPoint(x: r * cos(theta), y: r * sin(theta))
+    }
+    
+    static func midPoint(_ box: CGRect) -> CGPoint {
+        return CGPoint(x: (box.minX + box.maxX) / 2,
+                       y: (box.minY + box.maxY) / 2)
+    }
+    
+    public static func solve(for problem: RandomPolygonInput) -> RandomPolygonSolution {
+        // dont bother with 2-point problems
+        assert(problem.vertexCount > 2)
+        
+        // starting at 0, randomly select theta within
+        // remaining range
+        // theta_i <~ [theta_{i-1}, 2pi]
+        
+        // select a random length between 0 and the MAX LENGTH
+        // which is given by the distance at angle theta to the line
+        // r <~ [0, min(distToLine(v_i-1, v_i-2), BoundedBoxSolver.solve(prob))]
+        let origin = midPoint(problem.boundingBox)
+        let theta0 = sampleTheta(from: 0)
+        var boxProblem = BoundedBoxInput(
+            in: problem.boundingBox,
+            from: origin,
+            at: theta0)
+        let distToBox0 = BoundedBoxSolver.solve(for: boxProblem).distance
+        
+        let r0 = sampleR(to: distToBox0)
+        
+        var vertices: [CGPoint] = []
+        vertices.append(origin + polarToCartesian(r: r0, theta: theta0))
+        
+        let theta1 = sampleTheta(from: theta0)
+        let distToBox1 = BoundedBoxSolver.solve(for: boxProblem.withAngle(theta1)).distance
+        let r1 = sampleR(to: distToBox1)
+        vertices.append(origin + polarToCartesian(r: r1, theta: theta1))
+        
+        var thetaPrev = theta1
+        var uPrev = vertices[0]
+        var uPrev2 = vertices[1]
+        
+        for _ in 2..<problem.vertexCount {
+            // TODO may need to set a minimum distance from prev
+            // to prevent points from being too close together
+            let thetaNext = sampleTheta(from: thetaPrev)
+            boxProblem = boxProblem.withAngle(thetaNext)
+            let distToBox = BoundedBoxSolver.solve(for: boxProblem).distance
+            let distToLine = distToLine(angle: thetaNext, uPrev: uPrev, uPrev2: uPrev2)
+            let maxR = min(distToBox, distToLine)
+            let rNext = sampleR(to: maxR)
+            
+            let newVertex = origin + polarToCartesian(r: rNext, theta: thetaNext)
+            
+            uPrev2 = uPrev
+            uPrev = newVertex
+            thetaPrev = thetaNext
+            
+            vertices.append(newVertex)
+        }
+        
+        let resultPoly = Polygon(vertices: vertices)
+        
+        return RandomPolygonSolution(problem: problem, boundedPolygon: resultPoly)
     }
 }
