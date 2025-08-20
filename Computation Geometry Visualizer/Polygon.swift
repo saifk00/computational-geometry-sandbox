@@ -149,13 +149,26 @@ struct RandomPolygonInput {
 struct RandomPolygonSolution {
     let problem: RandomPolygonInput
     let boundedPolygon: Polygon
+    let origin: CGPoint
+    let isNegativeR: Bool
     
-    public func draw(_ ctx: GraphicsContext, color: Color = .blue) {
+    public func draw(_ ctx: GraphicsContext) {
+        let color = isNegativeR ? Color.blue : Color.red
         boundedPolygon.draw(ctx, color: color)
+        
+        // also draw lines coming from the origin to each point
+        // to demonstrate the angles used
+        for v in boundedPolygon.vertices {
+            var path = Path()
+            path.move(to: origin)
+            path.addLine(to: v)
+            ctx.stroke (path, with: .color(.orange.opacity(0.3)), lineWidth: 1)
+        }
     }
 }
 
 struct RandomPolygonSolver {
+    // TODO animate the line itself
     static func distToLine(angle theta: CGFloat, uPrev: CGPoint, uPrev2: CGPoint) -> CGFloat {
         let (x1, y1) = (uPrev2.x, uPrev2.y)
         let (x2, y2) = (uPrev.x, uPrev.y)
@@ -178,6 +191,10 @@ struct RandomPolygonSolver {
         // R = b / (sinTheta - mcosTheta)
         let R = (b / (sinTheta - m * cosTheta))
         
+        // TODO handle negative R
+        if (R <= 0) {
+            print("negative R case")
+        }
         return R
     }
     
@@ -223,15 +240,18 @@ struct RandomPolygonSolver {
         
         var vertices: [CGPoint] = []
         vertices.append(origin + polarToCartesian(r: r0, theta: theta0))
+        print (vertices)
         
         let theta1 = sampleTheta(from: theta0)
         let distToBox1 = BoundedBoxSolver.solve(for: boxProblem.withAngle(theta1)).distance
         let r1 = sampleR(to: distToBox1)
         vertices.append(origin + polarToCartesian(r: r1, theta: theta1))
+        print (vertices)
         
         var thetaPrev = theta1
         var uPrev = vertices[0]
         var uPrev2 = vertices[1]
+        var isNegativeR = true
         
         for _ in 2..<problem.vertexCount {
             // TODO may need to set a minimum distance from prev
@@ -240,7 +260,10 @@ struct RandomPolygonSolver {
             boxProblem = boxProblem.withAngle(thetaNext)
             let distToBox = BoundedBoxSolver.solve(for: boxProblem).distance
             let distToLine = distToLine(angle: thetaNext, uPrev: uPrev, uPrev2: uPrev2)
-            let maxR = min(distToBox, distToLine)
+            if (distToLine < 0) {
+                isNegativeR = false
+            }
+            let maxR = min(distToBox, abs(distToLine))
             let rNext = sampleR(to: maxR)
             
             let newVertex = origin + polarToCartesian(r: rNext, theta: thetaNext)
@@ -249,11 +272,17 @@ struct RandomPolygonSolver {
             uPrev = newVertex
             thetaPrev = thetaNext
             
+            // TODO encapsulate the append + print + origin thing in a lambda
             vertices.append(newVertex)
+            print (vertices)
         }
         
         let resultPoly = Polygon(vertices: vertices)
         
-        return RandomPolygonSolution(problem: problem, boundedPolygon: resultPoly)
+        return RandomPolygonSolution(
+            problem: problem,
+            boundedPolygon: resultPoly,
+            origin: origin,
+            isNegativeR: isNegativeR)
     }
 }

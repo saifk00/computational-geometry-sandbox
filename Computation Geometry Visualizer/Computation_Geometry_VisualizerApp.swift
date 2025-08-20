@@ -11,8 +11,8 @@ import SwiftUI
 struct Computation_Geometry_VisualizerApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
-            MetalDemo()
+            // ContentView()
+            // MetalDemo()
             PolygonDemo()
         }
     }
