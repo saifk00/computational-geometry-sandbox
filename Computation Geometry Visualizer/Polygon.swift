@@ -24,6 +24,10 @@ extension CGPoint {
     static func += (lhs: inout CGPoint, rhs: Vec) {
         lhs = lhs + rhs
     }
+    
+    static func * (lhs: CGPoint, rhs: CGPoint) -> CGFloat {
+        return lhs.x * lhs.x + rhs.x * rhs.x
+    }
 }
 
 
@@ -31,6 +35,11 @@ extension CGPoint {
     static func + (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
         return CGPoint(x: lhs.x + rhs.x,
                        y: lhs.y + rhs.y)
+    }
+    
+    static func - (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
+        return CGPoint(x: lhs.x - rhs.x,
+                       y: lhs.y - rhs.y)
     }
     
     static func += (lhs: inout CGPoint, rhs: CGPoint) {
@@ -151,65 +160,147 @@ struct RandomPolygonSolution {
     let boundedPolygon: Polygon
     let origin: CGPoint
     let isNegativeR: Bool
+    let steps: [RandomPolygonSolverStep]
     
-    public func draw(_ ctx: GraphicsContext) {
+    public func draw(_ ctx: GraphicsContext, to step: Int) {
+        problem.draw(ctx)
+        
         let color = isNegativeR ? Color.blue : Color.red
         boundedPolygon.draw(ctx, color: color)
         
-        // also draw lines coming from the origin to each point
-        // to demonstrate the angles used
-        for v in boundedPolygon.vertices {
-            var path = Path()
-            path.move(to: origin)
-            path.addLine(to: v)
-            ctx.stroke (path, with: .color(.orange.opacity(0.3)), lineWidth: 1)
-        }
+        steps[step].draw(ctx, origin: origin)
+        
+        ctx.draw(Text("""
+            origin: [\(origin.x), \(origin.y)]
+            """),
+                 in: CGRect(
+                    // arbitrary padding
+                    origin: CGPoint(x: 7, y: 5),
+                    size: CGSize(width: problem.boundingBox.width, height: 20)))
+    }
+}
+
+protocol RandomPolygonSolverStep {
+    var vertex: CGPoint { get }
+    
+    // TODO: we shouldnt have to pass in origin here;
+    // what if theres other stuff to pass?
+    func draw(_ ctx: GraphicsContext, origin: CGPoint)
+}
+
+// TODO: make this better
+struct DrawUtils {
+    static func makePath(from: CGPoint, to: CGPoint) -> Path {
+        var path = Path()
+        path.move(to: from)
+        path.addLine(to: to)
+        return path
+    }
+}
+
+struct FirstStep : RandomPolygonSolverStep {
+    let vertex: CGPoint
+    let distToBox: BoundedBoxSolution
+    
+    func draw(_ ctx: GraphicsContext, origin: CGPoint){
+        ctx.stroke (DrawUtils.makePath(from: origin, to:vertex), with: .color(.orange.opacity(0.3)), lineWidth: 1)
+        let r = ((vertex - origin) * (vertex - origin)).squareRoot()
+        distToBox.draw(ctx, color: .orange.opacity(0.3))
+        ctx.draw(Text("""
+                distToBox: \(distToBox.distance)
+                R: \(r)
+            """),
+                 in: CGRect(origin:origin, size: CGSize(width: distToBox.distance, height: 50)))
+    }
+}
+
+struct SecondStep : RandomPolygonSolverStep {
+    let vertex: CGPoint
+    let prevTheta: CGFloat
+    let distToBox: BoundedBoxSolution
+    
+    func draw(_ ctx: GraphicsContext, origin: CGPoint){
+        ctx.stroke (DrawUtils.makePath(from: origin, to:vertex), with: .color(.orange.opacity(0.3)), lineWidth: 1)
+        
+        // TODO draw an arc going from prevTheta to curTheta
+        // at the radius of the current vertex
+        let r = ((vertex - origin) * (vertex - origin)).squareRoot()
+        
+        distToBox.draw(ctx, color: .orange.opacity(0.3))
+        ctx.draw(Text("""
+                distToBox: \(distToBox.distance)
+                R: \(r)
+            """),
+                 in: CGRect(origin:origin, size: CGSize(width: distToBox.distance, height: 50)))
+    }
+}
+
+
+struct IterativeStep : RandomPolygonSolverStep {
+    let vertex: CGPoint
+    let prevTheta: CGFloat
+    let distToBox: BoundedBoxSolution
+    let distToLine: DistToLineSolution
+    
+    func draw(_ ctx: GraphicsContext, origin: CGPoint){
+        ctx.stroke (DrawUtils.makePath(from: origin, to:vertex), with: .color(.orange.opacity(0.3)), lineWidth: 1)
+        
+        distToBox.draw(ctx, color: .red.opacity(0.3))
+        let box = distToBox.problem.box
+        distToLine.draw(ctx, boundedBy: box)
+        let r = ((vertex - origin) * (vertex - origin)).squareRoot()
+        
+        ctx.draw(Text("""
+                distToBox: \(distToBox.distance)
+                distToLine: \(distToLine.distance)
+                R: \(r)
+            """),
+                 in: CGRect(origin:origin, size: CGSize(width: distToBox.distance, height: 50)))
+    }
+}
+
+class MyGaussianDistribution {
+    private let randomSource: GKRandomSource
+    let mean: CGFloat
+    let deviation: CGFloat
+
+    init(randomSource: GKRandomSource, mean: CGFloat, deviation: CGFloat) {
+        precondition(deviation >= 0)
+        self.randomSource = randomSource
+        self.mean = mean
+        self.deviation = deviation
+    }
+
+    func nextFloat() -> CGFloat {
+        guard deviation > 0 else { return mean }
+
+        let x1 = CGFloat(randomSource.nextUniform()) // a random number between 0 and 1
+        let x2 = CGFloat(randomSource.nextUniform()) // a random number between 0 and 1
+        let z1 = sqrt(-2 * log(x1)) * cos(2 * .pi * x2) // z1 is normally distributed
+
+        // Convert z1 from the Standard Normal Distribution to our Normal Distribution
+        return CGFloat(z1 * deviation + mean)
     }
 }
 
 struct RandomPolygonSolver {
-    // TODO animate the line itself
-    static func distToLine(angle theta: CGFloat, uPrev: CGPoint, uPrev2: CGPoint) -> CGFloat {
-        let (x1, y1) = (uPrev2.x, uPrev2.y)
-        let (x2, y2) = (uPrev.x, uPrev.y)
-        
-        // y1 = mx1 + b
-        // y2 = mx2 + b
-        // ->
-        //  (y1 - y2) = m(x1-x2)
-        let m = (y1 - y2) / (x1 - x2)
-        let b = y1 - m * x1
-        
-        // y3 = mx3 + b
-        // y3 = Rsin(theta)
-        // x3 = Rcos(theta)
-        let sinTheta = sin(theta)
-        let cosTheta = cos(theta)
-        
-        // RsinTheta = mRcosTheta + b
-        // R(sinTheta - mcosTheta) = b
-        // R = b / (sinTheta - mcosTheta)
-        let R = (b / (sinTheta - m * cosTheta))
-        
-        // TODO handle negative R
-        if (R <= 0) {
-            print("negative R case")
-        }
-        return R
-    }
-    
-    static func sampleTheta(from: CGFloat) -> CGFloat {
-        // dont spin out more than 90 deg
-        let maxTheta = min(CGFloat.pi * 2, from + CGFloat.pi / 2)
-        return CGFloat.random(in: from..<maxTheta)
-    }
-    
     static func sampleR(to max: CGFloat) -> CGFloat {
-        return CGFloat.random(in:0..<max)
+        // minimum distance to avoid fp issues
+        // TODO: should be a fraction of bounding box size
+        let dist = MyGaussianDistribution(
+            randomSource: GKRandomSource(),
+            mean: max / 4.0,
+            // TODO: let the user slide this value
+            // think about how to make the plumbing more efficient -
+            // should be easy to quickly add a slider to a deep internal variable
+            deviation: max / 8.0)
+        // mult by max to get it in the range [0, max]
+        return dist.nextFloat()
     }
     
     static func polarToCartesian(r: CGFloat, theta: CGFloat) -> CGPoint {
-        return CGPoint(x: r * cos(theta), y: r * sin(theta))
+        // negative y factor since we want theta=0 ->
+        return CGPoint(x: r * cos(theta), y: -r * sin(theta))
     }
     
     static func midPoint(_ box: CGRect) -> CGPoint {
@@ -217,56 +308,95 @@ struct RandomPolygonSolver {
                        y: (box.minY + box.maxY) / 2)
     }
     
+    
+    // sample them all at once as indep. variables instead of in sequence
+    // this allows us to make sure theyre a reasonable distance apart
+    static func sampleThetas(n: Int) -> [CGFloat] {
+        var thetas  : [CGFloat] = [0.0]
+        let dist = MyGaussianDistribution(
+            randomSource: GKRandomSource(),
+            mean: 2.0 * .pi / CGFloat(n),
+            deviation: .pi / 8)
+        
+        // TODO: as we get closer to 2pi, we should scale the distribution
+        //      so that we dont end up trying to place a whole bunch of points
+        //      in a small space
+        for i in 1..<n {
+            let thetaPrev = thetas[i-1]
+            // mult by 2pi to get it in the range [0, 4pi/N]
+            let theta = thetaPrev + dist.nextFloat()
+            let thetaClipped = max(min(theta, 2 * .pi), 0)
+            thetas.append(thetaClipped)
+        }
+        
+        return thetas
+    }
+ 
     public static func solve(for problem: RandomPolygonInput) -> RandomPolygonSolution {
         // dont bother with 2-point problems
         assert(problem.vertexCount > 2)
         
-        // starting at 0, randomly select theta within
-        // remaining range
-        // theta_i <~ [theta_{i-1}, 2pi]
-        
-        // select a random length between 0 and the MAX LENGTH
-        // which is given by the distance at angle theta to the line
-        // r <~ [0, min(distToLine(v_i-1, v_i-2), BoundedBoxSolver.solve(prob))]
+        var steps :[RandomPolygonSolverStep] = []
+        let thetas = sampleThetas(n: problem.vertexCount)
+
         let origin = midPoint(problem.boundingBox)
-        let theta0 = sampleTheta(from: 0)
+        let theta0 = thetas[0]
         var boxProblem = BoundedBoxInput(
             in: problem.boundingBox,
             from: origin,
             at: theta0)
-        let distToBox0 = BoundedBoxSolver.solve(for: boxProblem).distance
+        let boxSolution0 = BoundedBoxSolver.solve(for: boxProblem)
+        let distToBox0 = boxSolution0.distance
         
         let r0 = sampleR(to: distToBox0)
         
         var vertices: [CGPoint] = []
-        vertices.append(origin + polarToCartesian(r: r0, theta: theta0))
-        print (vertices)
+        let v0 = origin + polarToCartesian(r: r0, theta: theta0)
+        vertices.append(v0)
+        steps.append(FirstStep(vertex: v0, distToBox: boxSolution0))
         
-        let theta1 = sampleTheta(from: theta0)
-        let distToBox1 = BoundedBoxSolver.solve(for: boxProblem.withAngle(theta1)).distance
+        let theta1 = thetas[1]
+        let boxSolution1 = BoundedBoxSolver.solve(for: boxProblem.withAngle(theta1))
+        let distToBox1 = boxSolution1.distance
         let r1 = sampleR(to: distToBox1)
-        vertices.append(origin + polarToCartesian(r: r1, theta: theta1))
-        print (vertices)
+        let v1 = origin + polarToCartesian(r: r1, theta: theta1)
+        vertices.append(v1)
+        steps.append(SecondStep(vertex: v1, prevTheta: theta0, distToBox: boxSolution1))
         
         var thetaPrev = theta1
-        var uPrev = vertices[0]
-        var uPrev2 = vertices[1]
+        var uPrev2 = vertices[0]
+        var uPrev = vertices[1]
         var isNegativeR = true
         
-        for _ in 2..<problem.vertexCount {
+        for i in 2..<problem.vertexCount {
             // TODO may need to set a minimum distance from prev
             // to prevent points from being too close together
-            let thetaNext = sampleTheta(from: thetaPrev)
+            let thetaNext = thetas[i]
             boxProblem = boxProblem.withAngle(thetaNext)
-            let distToBox = BoundedBoxSolver.solve(for: boxProblem).distance
-            let distToLine = distToLine(angle: thetaNext, uPrev: uPrev, uPrev2: uPrev2)
+            let boxSolution = BoundedBoxSolver.solve(for: boxProblem)
+            let distToBox = boxSolution.distance
+            
+            let lineProblem = DistToLineInput(p1: uPrev, p2: uPrev2, angle: thetaNext, origin:origin)
+            let distToLineSolution = DistToLineSolver.solve(for: lineProblem)
+            let distToLine = distToLineSolution.distance
             if (distToLine < 0) {
                 isNegativeR = false
             }
-            let maxR = min(distToBox, abs(distToLine))
+            // negative distToLine means its unreachable, so only the box distance matters
+            // the box distance is always nonnegative
+            let maxR = distToLine >= 0 ? min(distToBox, distToLine) : distToBox
             let rNext = sampleR(to: maxR)
             
             let newVertex = origin + polarToCartesian(r: rNext, theta: thetaNext)
+            
+            // TODO only some steps have a distToLine property
+            // (the first two dont). How can we make the schema different
+            // without specializing the rendering behaviour?
+            steps.append(IterativeStep(
+                vertex: newVertex,
+                prevTheta: thetaPrev,
+                distToBox: boxSolution,
+                distToLine: distToLineSolution))
             
             uPrev2 = uPrev
             uPrev = newVertex
@@ -274,7 +404,6 @@ struct RandomPolygonSolver {
             
             // TODO encapsulate the append + print + origin thing in a lambda
             vertices.append(newVertex)
-            print (vertices)
         }
         
         let resultPoly = Polygon(vertices: vertices)
@@ -283,6 +412,7 @@ struct RandomPolygonSolver {
             problem: problem,
             boundedPolygon: resultPoly,
             origin: origin,
-            isNegativeR: isNegativeR)
+            isNegativeR: isNegativeR,
+            steps: steps)
     }
 }
